@@ -48,6 +48,8 @@ header.top{display:flex;align-items:center;gap:12px;justify-content:space-betwee
 .rules b{min-width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:inline-grid;place-items:center;font-size:12px;flex:none;margin-top:1px}
 label.field{display:block;font-weight:600;font-size:14px;margin:16px 0 6px}
 input[type=text]{width:100%;max-width:360px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+.gojump{margin-top:14px;gap:8px}
+.gojump input{max-width:150px;padding:7px 10px}
 .check{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:15px}
 
 /* progress */
@@ -480,16 +482,20 @@ function renderStart(){
       <li><b>1</b><span><strong>Answers lock as soon as you pick them.</strong> On a "choose two/three" question, the answer locks once you've picked that many options.</span></li>
       <li><b>2</b><span>After you answer, an <strong>Explanation</strong> button appears. It covers what the question is testing, why the correct answer fits, and why each other option fails.</span></li>
       <li><b>3</b><span>At the end you get a scorecard you can <strong>copy, download as an image, or share</strong>. The pass mark is ${PASS}%, the same as the real exam's 750/1000.</span></li>
-      <li><b>4</b><span>Progress is saved in this browser, so you can close the tab and come back.</span></li>
+      <li><b>4</b><span>Progress is saved in this browser, so you can close the tab and come back. On another device, use <strong>Start at question #</strong> to pick up where you were. You'll still answer every question, including the earlier ones, before you see the result.</span></li>
     </ul>
     ${inProgress ? `
       <div class="row" style="margin-top:8px">
         <button class="btn primary" id="resume">Resume exam (${answeredCount()}/${Q.length} answered)</button>
         <button class="btn" id="restart">Start over</button>
-      </div>` : `
+      </div>
+      <label class="field" for="jump">Or jump to question # <span class="muted">(${esc(numHint())})</span></label>
+      <div class="row"><input type="text" id="jump" inputmode="numeric" placeholder="e.g. ${Q[Math.floor(Q.length/2)].n}" style="max-width:140px"><button class="btn" id="jumpGo">Go</button></div>` : `
       <label class="field" for="name">Your name (shown on the shared result, optional)</label>
       <input type="text" id="name" maxlength="40" value="${esc(S.name||'')}" placeholder="e.g. Ivan">
-      <label class="check"><input type="checkbox" id="shuffle"> Shuffle question order</label>
+      <label class="field" for="from">Start at question # <span class="muted">(optional · ${esc(numHint())})</span></label>
+      <input type="text" id="from" inputmode="numeric" placeholder="${Q[0].n}" style="max-width:140px">
+      <label class="check"><input type="checkbox" id="shuffle"> Shuffle question order <span class="muted" style="font-size:13px">(starts at a random question)</span></label>
       <div class="row" style="margin-top:18px">
         <button class="btn primary" id="go">Start exam</button>
         ${S.finished ? `<button class="btn" id="seeLast">See last result</button>`:''}
@@ -497,15 +503,20 @@ function renderStart(){
   </div>`;
   if (inProgress){
     $('#resume').onclick=()=>{S.view='exam';save();render();};
+    const jump=()=>{ const i=idxOfNum($('#jump').value); if(i<0) return toast('That number isn\'t in this section ('+numHint()+').'); S.view='exam'; render(); go(i); };
+    $('#jumpGo').onclick=jump; $('#jump').onkeydown=e=>{ if(e.key==='Enter') jump(); };
     $('#restart').onclick=async()=>{ if(await confirmBox('Start over?','This erases all of your recorded answers.','Start over')){ S=blank(); save(); render(); } };
   } else {
     $('#go').onclick=()=>{
-      const name=$('#name').value.trim(), sh=$('#shuffle').checked;
+      const name=$('#name').value.trim(), sh=$('#shuffle').checked, from=$('#from').value.trim();
+      if (from && !sh && !Q.some(q=>q.n===parseInt(from.replace(/[^0-9]/g,''),10))) return toast('That number isn\'t in this section ('+numHint()+').');
       try { localStorage.setItem(NAMEKEY, name); } catch(e){}
       S=blank(); S.name=name; S.started=Date.now(); S.view='exam';
       if (sh){ for(let i=S.order.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[S.order[i],S.order[j]]=[S.order[j],S.order[i]];} }
+      if (from && !sh) S.idx=Math.max(0,idxOfNum(from));
       save(); render(); window.scrollTo(0,0);
     };
+    $('#shuffle').onchange=e=>{ $('#from').disabled=e.target.checked; };
     const last=$('#seeLast'); if(last) last.onclick=()=>{S.view='results';save();render();};
   }
 }
@@ -514,6 +525,9 @@ function renderStart(){
 let pending = []; // in-progress multi-select picks (not yet locked)
 let showExp = false;
 
+const numHint = () => { const r=rangeOf(Q); return r.startsWith('Q') ? r.replace(/Q/g,'#') : 'this topic: #'+Q.slice(0,4).map(q=>q.n).join(', #')+(Q.length>4?'…':''); };
+function idxOfNum(v){ const n=parseInt(String(v).replace(/[^0-9]/g,''),10); if(!n) return -1; return S.order.indexOf(n); }
+function firstUnanswered(from){ for(let s=0;s<Q.length;s++){const i=(from+s)%Q.length; if(!S.answers[S.order[i]]) return i;} return -1; }
 function go(i){ S.idx=Math.max(0,Math.min(Q.length-1,i)); pending=[]; showExp=false; save(); renderExam(); window.scrollTo({top:0,behavior:'smooth'}); }
 
 function renderExam(){
@@ -552,12 +566,15 @@ function renderExam(){
     <div class="navbar noprint">
       <button class="btn" id="prev" ${S.idx===0?'disabled':''}>← Previous</button>
       <div class="row">
-        <button class="btn ghost" id="nextUn">Next unanswered</button>
-        ${S.idx===Q.length-1 ? `<button class="btn primary" id="fin">Finish & see results</button>` : `<button class="btn ${a?'primary':''}" id="next">Next →</button>`}
+        ${ans<Q.length ? `<button class="btn ghost" id="nextUn">Next unanswered</button>` : ''}
+        ${ans===Q.length ? `<button class="btn primary" id="fin">Finish & see results</button>`
+          : S.idx===Q.length-1 ? `<button class="btn ${a?'primary':''}" id="wrap">Continue at #${BY_N[S.order[firstUnanswered(0)]].n} →</button>`
+          : `<button class="btn ${a?'primary':''}" id="next">Next →</button>`}
       </div>
     </div>
+    <div class="row noprint gojump"><label for="jumpX" class="muted">Go to question #</label><input type="text" id="jumpX" inputmode="numeric" placeholder="${esc(numHint())}"><button class="btn" id="jumpXGo">Go</button></div>
     <details class="map noprint"><summary>Question map</summary><div class="grid">
-      ${S.order.map((m,i)=>{const x=S.answers[m];return `<button class="navcell ${x?(x.ok?'ok':'bad'):''} ${i===S.idx?'cur':''}" data-i="${i}" aria-label="Question ${i+1}${x?(x.ok?', correct':', incorrect'):', unanswered'}">${i+1}</button>`}).join('')}
+      ${S.order.map((m,i)=>{const x=S.answers[m];return `<button class="navcell ${x?(x.ok?'ok':'bad'):''} ${i===S.idx?'cur':''}" data-i="${i}" aria-label="Question #${m}${x?(x.ok?', correct':', incorrect'):', unanswered'}">${m}</button>`}).join('')}
     </div></details>
     <div class="kbd noprint">Keys: <kbd>A</kbd>–<kbd>F</kbd> answer · <kbd>E</kbd> explanation · <kbd>←</kbd> <kbd>→</kbd> navigate</div>
   </div>`;
@@ -568,7 +585,10 @@ function renderExam(){
   $('#prev').onclick=()=>go(S.idx-1);
   const nx=$('#next'); if(nx) nx.onclick=()=>go(S.idx+1);
   const fn=$('#fin'); if(fn) fn.onclick=finishPrompt;
-  $('#nextUn').onclick=()=>{ for(let s=1;s<=Q.length;s++){const i=(S.idx+s)%Q.length; if(!S.answers[S.order[i]]) return go(i);} toast('Every question is answered.'); };
+  const jx=()=>{ const i=idxOfNum($('#jumpX').value); if(i<0) return toast('That number isn\'t in this section ('+numHint()+').'); go(i); };
+  $('#jumpXGo').onclick=jx; $('#jumpX').onkeydown=e=>{ if(e.key==='Enter') jx(); };
+  const wr=$('#wrap'); if(wr) wr.onclick=()=>go(firstUnanswered(0));
+  const nu=$('#nextUn'); if(nu) nu.onclick=()=>{ const i=firstUnanswered((S.idx+1)%Q.length); if(i>=0) go(i); else toast('Every question is answered.'); };
   app.querySelectorAll('.navcell').forEach(c=>c.onclick=()=>go(+c.dataset.i));
 }
 
@@ -625,7 +645,12 @@ function diagram(d){
 
 async function finishPrompt(){
   const left=Q.length-answeredCount();
-  const ok = await confirmBox('Finish the exam?', left ? `${left} question${left>1?'s are':' is'} unanswered and will count as wrong. Your recorded answers stay locked.` : 'All questions are answered. You can still review them afterwards.', 'Finish');
+  if (left){
+    const i=firstUnanswered(0);
+    if (await confirmBox('Not finished yet', `${left} question${left>1?'s are':' is'} still unanswered. Answer every question to see your result.`, `Go to #${BY_N[S.order[i]].n}`)){ S.view='exam'; render(); go(i); }
+    return;
+  }
+  const ok = await confirmBox('Finish the exam?', 'All questions are answered. You can still review them afterwards.', 'Finish');
   if (!ok) return;
   S.finished=Date.now(); S.view='results'; save(); render(); window.scrollTo(0,0);
 }
