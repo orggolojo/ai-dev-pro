@@ -65,6 +65,12 @@ input[type=text]{width:100%;max-width:360px;padding:10px 12px;border-radius:10px
 mark.kw{background:var(--warn-soft);color:inherit;border-bottom:2px solid var(--warn);border-radius:3px;padding:0 2px;font-weight:600}
 .keyrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-6px 0 14px;font-size:14px}
 .keyrow .btn{padding:6px 12px}
+.hist{display:grid;gap:8px}
+.hrow{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.hrow.cur{border-color:var(--accent)}
+.hrow .hmeta{flex:1;font-size:14.5px}
+.hrow .btn{padding:6px 12px}
+.viewbar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--accent-soft);color:var(--accent);font-weight:600}
 .verdict.reveal{background:var(--accent-soft);color:var(--accent)}
 .choose{font-size:14px;font-weight:600;color:var(--accent);margin:-4px 0 12px}
 .opts{display:grid;gap:10px}
@@ -273,8 +279,32 @@ function load(){
   } catch(e){}
   return blank();
 }
-function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
-function useSection(id){ SEC = SECTIONS.find(x => x.id === id); Q = SEC.qs; KEY = SEC.key; S = load(); }
+function save(){ if (VIEW) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
+/* Past attempts: the last HMAX finished attempts of a section, newest first, under <KEY>-history. */
+const HMAX = 3;
+let VIEW = null; // {cur, i} while a past attempt is open (read-only; save() is off)
+function loadHist(key = KEY + '-history'){ try { const h = JSON.parse(localStorage.getItem(key)); return Array.isArray(h) ? h : []; } catch(e){ return []; } }
+function archiveAttempt(){
+  if (!S.finished) return;
+  const sm = summary();
+  const h = [{ ...JSON.parse(JSON.stringify(S)), view: 'results', pct: sm.pct, corr: sm.corr, total: Q.length, mins: sm.mins }, ...loadHist()].slice(0, HMAX);
+  try { localStorage.setItem(KEY + '-history', JSON.stringify(h)); } catch(e){}
+}
+function viewAttempt(i){ const h = loadHist()[i]; if (!h) return; VIEW = { cur: VIEW ? VIEW.cur : S, i }; S = { ...h, view: 'results' }; filter = 'all'; render(); window.scrollTo(0, 0); }
+function endView(){ if (!VIEW) return; S = VIEW.cur; VIEW = null; filter = 'wrong'; render(); window.scrollTo(0, 0); }
+async function retake(){
+  if (!(await confirmBox(`Retake ${SEC.title}?`, `Your current result is kept under “Past attempts” (the last ${HMAX} are kept), then ${SEC.title} starts fresh. Other sections are not affected.`, 'Retake'))) return;
+  archiveAttempt(); const name = S.name; S = blank(); S.name = name; save(); render(); window.scrollTo(0, 0);
+}
+function histHTML(){
+  const h = loadHist(); if (!h.length) return '';
+  return `<h2 class="sec">Past attempts <span class="muted" style="font-weight:500;font-size:14px">· last ${HMAX} kept</span></h2>
+  <div class="hist">${h.map((a, i) => `<div class="hrow ${VIEW && VIEW.i === i ? 'cur' : ''}"><span class="pill ${a.pct >= PASS ? 'ok' : 'bad'}">${a.pct}%</span>
+    <span class="hmeta">${new Date(a.finished).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${a.corr}/${a.total} correct${a.mins ? ` · ${a.mins} min` : ''}</span>
+    <button class="btn ghost" data-h="${i}">${VIEW && VIEW.i === i ? 'Viewing' : 'View'}</button></div>`).join('')}</div>`;
+}
+function bindHist(){ app.querySelectorAll('[data-h]').forEach(b => b.onclick = () => viewAttempt(+b.dataset.h)); }
+function useSection(id){ VIEW = null; SEC = SECTIONS.find(x => x.id === id); Q = SEC.qs; KEY = SEC.key; S = load(); }
 function peek(sec){ const pQ = Q, pK = KEY; Q = sec.qs; KEY = sec.key; const st = load(); Q = pQ; KEY = pK; return st; }
 
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('on'),2200); }
@@ -299,18 +329,22 @@ function topActions(){
     el.append(l);
   }
   if (!HOME || STUDYV){
-    const h=document.createElement('button'); h.className='btn ghost'; h.textContent='← Sections'; h.onclick=()=>{HOME=true;STUDYV=null;render();window.scrollTo(0,0);}; el.append(h);
+    const h=document.createElement('button'); h.className='btn ghost'; h.textContent='← Sections'; h.onclick=()=>{ if(VIEW){ S=VIEW.cur; VIEW=null; } HOME=true;STUDYV=null;render();window.scrollTo(0,0);}; el.append(h);
   }
   if (HOME || STUDYV) return;
   if (S.view==='exam'){
     const b=document.createElement('button'); b.className='btn'; b.textContent='Finish '+SEC.title; b.onclick=finishPrompt; el.append(b);
   }
-  if (S.view==='results'){
+  if (S.view==='results' && VIEW){
+    const b=document.createElement('button'); b.className='btn'; b.textContent='← Back to latest result'; b.onclick=endView; el.append(b);
+  } else if (S.view==='results'){
     const b=document.createElement('button'); b.className='btn'; b.textContent='Back to questions'; b.onclick=()=>{S.view='exam';save();render();}; el.append(b);
+    const r=document.createElement('button'); r.className='btn primary'; r.textContent='🔁 Retake'; r.onclick=retake; el.append(r);
   }
 }
 
 function render(){
+  if (VIEW && (HOME || STUDYV || S.view !== 'results')) { S = VIEW.cur; VIEW = null; }
   topActions();
   $('.brand small').textContent = STUDYV ? `Study guide · ${STUDY.topics.length} topics · ${ALL.length} questions` : HOME ? `Practice exam · ${ALL.length} questions · 3 sections + study guide` : `${SEC.title} · ${SEC.topic ? '' : rangeOf(Q)+' · '}${Q.length} questions`;
   if (STUDYV) return renderStudy();
@@ -323,7 +357,7 @@ function render(){
 /* ---------- home: section picker ---------- */
 function renderHome(){
   const st = SECTIONS.filter(sec => !sec.topic).map(sec => { const x = peek(sec), ans = Object.keys(x.answers).length, ok = Object.values(x.answers).filter(a => a.ok).length;
-    return { sec, ans, ok, done: !!x.finished, pct: Math.round(ok / sec.qs.length * 100), live: ans ? Math.round(ok / ans * 100) : 0 }; });
+    return { sec, ans, ok, done: !!x.finished, pct: Math.round(ok / sec.qs.length * 100), live: ans ? Math.round(ok / ans * 100) : 0, hist: loadHist(sec.key + '-history') }; });
   const partsDone = st[0].done && st[1].done;
   app.innerHTML = `
   <div class="card hero">
@@ -341,7 +375,7 @@ function renderHome(){
       <div class="secbody">
         <h2>${x.sec.title}</h2>
         <p class="muted" style="margin:2px 0 10px">${rangeOf(x.sec.qs)} · ${x.sec.qs.length} questions. ${x.sec.blurb}</p>
-        <div class="row">${status}${tip}</div>
+        <div class="row">${status}${tip}${x.hist.length ? `<span class="muted" style="font-size:13px">Past: ${x.hist.map(h => h.pct + '%').join(' · ')}</span>` : ''}</div>
         <div class="progress" aria-hidden="true"><i style="width:${x.ans / x.sec.qs.length * 100}%"></i></div>
       </div>
       <button class="btn ${x.sec.id === 'all' ? (partsDone ? 'primary' : '') : (x.done ? '' : 'primary')} secgo" data-id="${x.sec.id}">${cta}</button>
@@ -504,6 +538,7 @@ function renderStart(){
         <button class="btn primary" id="go">Start exam</button>
         ${S.finished ? `<button class="btn" id="seeLast">See last result</button>`:''}
       </div>`}
+    ${histHTML()}
   </div>`;
   if (inProgress){
     $('#resume').onclick=()=>{S.view='exam';save();render();};
@@ -523,6 +558,7 @@ function renderStart(){
     $('#shuffle').onchange=e=>{ $('#from').disabled=e.target.checked; };
     const last=$('#seeLast'); if(last) last.onclick=()=>{S.view='results';save();render();};
   }
+  bindHist();
 }
 
 /* ---------- exam ---------- */
@@ -695,7 +731,8 @@ function renderResults(){
   const R=54, C=2*Math.PI*R, off=C*(1-s.pct/100);
   const list=S.order.map(n=>BY_N[n]).filter(q=>{const a=S.answers[q.n]; return filter==='all'||(filter==='wrong'?a&&!a.ok:filter==='right'?a&&a.ok:!a);});
   app.innerHTML=`
-  <div class="card">
+  ${VIEW ? `<div class="card viewbar noprint"><span>📜 Past attempt from <b>${new Date(S.finished).toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</b> · read-only</span><button class="btn" id="endView">← Back to latest result</button></div>` : ''}
+  <div class="card" ${VIEW ? 'style="margin-top:14px"' : ''}>
     <div class="score">
       <svg class="ring" viewBox="0 0 130 130" role="img" aria-label="Score ${s.pct} percent">
         <circle cx="65" cy="65" r="${R}" fill="none" stroke="var(--line)" stroke-width="12"/>
@@ -717,7 +754,9 @@ function renderResults(){
       <button class="btn" id="copyBtn">📋 Copy as text</button>
       <button class="btn" id="pngBtn">🖼️ Download image</button>
       <button class="btn" id="printBtn">🖨️ Print / Save PDF</button>
+      ${VIEW ? '' : `<button class="btn" id="again2">🔁 Retake ${SEC.title}</button>`}
     </div>
+    ${histHTML()}
   </div>
   <div class="card" style="margin-top:14px">
     <h2 class="sec" style="margin-top:0">Review</h2>
@@ -726,19 +765,22 @@ function renderResults(){
     </div>
     <div class="review">${list.length?list.map(q=>{const a=S.answers[q.n];return `<button class="ritem" data-n="${q.n}"><span class="pill ${a?(a.ok?'ok':'bad'):'warn'}">#${q.n}</span><span class="q">${esc(q.q.split('\n')[0])}</span><span class="a">${a?`You: ${a.sel}`:'Skipped'} · Ans: <b>${q.ans}</b></span></button>`}).join(''):'<p class="muted">Nothing here.</p>'}</div>
     <div class="row noprint" style="margin-top:18px">
-      ${SEC.id==='p1'?'<button class="btn primary" id="nextSec" data-id="p2">Next: Part 2 →</button>':SEC.id==='p2'?'<button class="btn primary" id="nextSec" data-id="all">Next: Final exam →</button>':''}
-      <button class="btn" id="again">Retake ${SEC.title}</button>
+      ${VIEW ? '' : SEC.id==='p1'?'<button class="btn primary" id="nextSec" data-id="p2">Next: Part 2 →</button>':SEC.id==='p2'?'<button class="btn primary" id="nextSec" data-id="all">Next: Final exam →</button>':''}
+      ${VIEW ? '<button class="btn primary" id="endView2">← Back to latest result</button>' : `<button class="btn" id="again">🔁 Retake ${SEC.title}</button>`}
       ${SEC.topic ? '<button class="btn" id="toTopic">📚 Back to topic</button>' : ''}
       <button class="btn ghost" id="toHome">← All sections</button>
     </div>
   </div>`;
   app.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{filter=b.dataset.f;renderResults();});
-  app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>{S.view='exam';const i=S.order.indexOf(+b.dataset.n);save();render();go(i);showExp=!!S.answers[+b.dataset.n];renderExam();});
+  bindHist(); const ev=$('#endView'), ev2=$('#endView2'); if(ev) ev.onclick=endView; if(ev2) ev2.onclick=endView;
+  const ag2=$('#again2'); if(ag2) ag2.onclick=retake;
+  if (VIEW) app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>toast('Past attempts are read-only. Your pick and the answer are shown in the row.'));
+  else app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>{S.view='exam';const i=S.order.indexOf(+b.dataset.n);save();render();go(i);showExp=!!S.answers[+b.dataset.n];renderExam();});
   $('#copyBtn').onclick=async()=>{ try{await navigator.clipboard.writeText(shareText());toast('Result copied');}catch(e){fallbackCopy(shareText());} };
   $('#pngBtn').onclick=()=>cardBlob().then(b=>{const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=`ai-dev-pro-${SEC.id}-result.png`;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);toast('Image downloaded');});
   $('#printBtn').onclick=()=>{filter='all';renderResults();setTimeout(()=>window.print(),50);};
   $('#shareBtn').onclick=shareNative;
-  $('#again').onclick=async()=>{ if(await confirmBox(`Retake ${SEC.title}?`,`This clears your ${SEC.title} answers and starts fresh. Other sections are not affected.`,'Retake')){ const name=S.name; S=blank(); S.name=name; save(); render(); } };
+  const ag=$('#again'); if(ag) ag.onclick=retake;
   $('#toHome').onclick=()=>{ HOME=true; render(); window.scrollTo(0,0); };
   const tt=$('#toTopic'); if(tt) tt.onclick=()=>{ STUDYV=SEC.topic; render(); window.scrollTo(0,0); };
   const nx=$('#nextSec'); if(nx) nx.onclick=()=>{ useSection(nx.dataset.id); HOME=false; S.view=S.finished?'results':(Object.keys(S.answers).length?'exam':'start'); render(); window.scrollTo(0,0); };
