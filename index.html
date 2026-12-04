@@ -332,7 +332,9 @@ function topActions(){
     const h=document.createElement('button'); h.className='btn ghost'; h.textContent='← Sections'; h.onclick=()=>{ if(VIEW){ S=VIEW.cur; VIEW=null; } HOME=true;STUDYV=null;render();window.scrollTo(0,0);}; el.append(h);
   }
   if (HOME || STUDYV) return;
-  if (S.view==='exam'){
+  if (S.view==='exam' && S.finished){
+    const b=document.createElement('button'); b.className='btn primary'; b.textContent='← Back to review'; b.onclick=backToReview; el.append(b);
+  } else if (S.view==='exam'){
     const b=document.createElement('button'); b.className='btn'; b.textContent='Finish '+SEC.title; b.onclick=finishPrompt; el.append(b);
   }
   if (S.view==='results' && VIEW){
@@ -626,7 +628,8 @@ function renderExam(){
       <button class="btn" id="prev" ${S.idx===0?'disabled':''}>← Previous</button>
       <div class="row">
         ${ans<Q.length ? `<button class="btn ghost" id="nextUn">Next unanswered</button>` : ''}
-        ${ans===Q.length ? `<button class="btn primary" id="fin">Finish & see results</button>`
+        ${S.finished ? `<button class="btn primary" id="toRev">← Back to review</button>`
+          : ans===Q.length ? `<button class="btn primary" id="fin">Finish & see results</button>`
           : S.idx===Q.length-1 ? `<button class="btn ${a?'primary':''}" id="wrap">Continue at #${BY_N[S.order[firstUnanswered(0)]].n} →</button>`
           : `<button class="btn ${a?'primary':''}" id="next">Next →</button>`}
       </div>
@@ -647,6 +650,7 @@ function renderExam(){
   $('#prev').onclick=()=>go(S.idx-1);
   const nx=$('#next'); if(nx) nx.onclick=()=>go(S.idx+1);
   const fn=$('#fin'); if(fn) fn.onclick=finishPrompt;
+  const tr=$('#toRev'); if(tr) tr.onclick=backToReview;
   const jx=()=>{ const i=idxOfNum($('#jumpX').value); if(i<0) return toast('That number isn\'t in this section ('+numHint()+').'); go(i); };
   $('#jumpXGo').onclick=jx; $('#jumpX').onkeydown=e=>{ if(e.key==='Enter') jx(); };
   const wr=$('#wrap'); if(wr) wr.onclick=()=>go(firstUnanswered(0));
@@ -718,6 +722,14 @@ async function finishPrompt(){
 }
 
 /* ---------- results ---------- */
+// Back from a question opened in the review list: same filter, scrolled to that row.
+let REVN = null;
+function backToReview(){
+  S.view='results'; save(); render();
+  const row = REVN!=null && app.querySelector(`.ritem[data-n="${REVN}"]`);
+  const t = row || $('.review');
+  if (t) { t.scrollIntoView({block:'center'}); if (row) { row.classList.add('hit'); setTimeout(()=>row.classList.remove('hit'),1600); } }
+}
 function summary(){
   const corr=correctCount(), pct=Math.round(corr/Q.length*100);
   const topics=TOPICS.map(([t])=>{const qs=Q.filter(q=>topicOf(q)===t);return {t,total:qs.length,ok:qs.filter(q=>S.answers[q.n]?.ok).length};}).filter(x=>x.total);
@@ -775,7 +787,7 @@ function renderResults(){
   bindHist(); const ev=$('#endView'), ev2=$('#endView2'); if(ev) ev.onclick=endView; if(ev2) ev2.onclick=endView;
   const ag2=$('#again2'); if(ag2) ag2.onclick=retake;
   if (VIEW) app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>toast('Past attempts are read-only. Your pick and the answer are shown in the row.'));
-  else app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>{S.view='exam';const i=S.order.indexOf(+b.dataset.n);save();render();go(i);showExp=!!S.answers[+b.dataset.n];renderExam();});
+  else app.querySelectorAll('.ritem').forEach(b=>b.onclick=()=>{REVN=+b.dataset.n;S.view='exam';const i=S.order.indexOf(+b.dataset.n);save();render();go(i);showExp=!!S.answers[+b.dataset.n];renderExam();});
   $('#copyBtn').onclick=async()=>{ try{await navigator.clipboard.writeText(shareText());toast('Result copied');}catch(e){fallbackCopy(shareText());} };
   $('#pngBtn').onclick=()=>cardBlob().then(b=>{const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=`ai-dev-pro-${SEC.id}-result.png`;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);toast('Image downloaded');});
   $('#printBtn').onclick=()=>{filter='all';renderResults();setTimeout(()=>window.print(),50);};
