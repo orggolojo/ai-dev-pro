@@ -340,7 +340,7 @@ function setTheme(t){
 function topActions(){
   const el=$('#topActions'); el.innerHTML='';
   { const cur = themeNow(), nx = { auto:'light', light:'dark', dark:'auto' }[cur];
-    const t=document.createElement('button'); t.className='btn ghost'; t.textContent=THEMES[cur][0]; t.title=THEMES[cur][1]+'. Tap for '+nx+'.'; t.setAttribute('aria-label', THEMES[cur][1]+'. Switch to '+nx);
+    const t=document.createElement('button'); t.className='btn ghost'; t.textContent=THEMES[cur][0]+' '+{auto:'Auto',light:'Light',dark:'Dark'}[cur]; t.title=THEMES[cur][1]+'. Tap for '+nx+'.'; t.setAttribute('aria-label', THEMES[cur][1]+'. Switch to '+nx);
     t.onclick=()=>{ setTheme(nx); topActions(); toast(THEMES[nx][1]); }; el.append(t); }
   if (window.EXAM_LOCKABLE){
     const l=document.createElement('button'); l.className='btn ghost'; l.textContent='🔒 Lock'; l.title='Forget the password on this device';
