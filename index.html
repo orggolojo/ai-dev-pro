@@ -172,7 +172,8 @@ mark.kw{background:var(--warn-soft);color:inherit;border-bottom:2px solid var(--
 .secbody{flex:1;min-width:0}
 .secbody h2{margin:0;font-size:20px;letter-spacing:-.01em}
 .secgo{flex:none}
-@media (max-width:560px){ .card.sec{flex-wrap:wrap} .secgo{width:100%;justify-content:center} }
+.secbtns{display:flex;flex-direction:column;gap:8px;flex:none}
+@media (max-width:560px){ .card.sec{flex-wrap:wrap} .secgo,.secbtns,.secbtns .btn{width:100%;justify-content:center} }
 .refs a{font-size:14px;text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:99px;background:var(--card)}
 .refs a:hover{border-color:var(--accent)}
 
@@ -306,6 +307,12 @@ async function retake(){
   if (!(await confirmBox(`Retake ${SEC.title}?`, `Your current result is kept under “Past attempts” (the last ${HMAX} are kept), then ${SEC.title} starts fresh. Other sections are not affected.`, 'Retake'))) return;
   archiveAttempt(); const name = S.name; S = blank(); S.name = name; save(); render(); window.scrollTo(0, 0);
 }
+// Clear an unfinished section's answers and go to its start screen (Start at # / shuffle). Past attempts stay.
+async function startOver(id){
+  const sec = SECTIONS.find(x => x.id === id), n = Object.keys(peek(sec).answers).length;
+  if (!(await confirmBox(`Start ${sec.title} over?`, `This clears your ${n} answer${n === 1 ? '' : 's'} in ${sec.title} so you begin again from the start. Other sections and your past results are not affected.`, 'Start over'))) return;
+  useSection(id); const name = S.name; S = blank(); S.name = name; save(); HOME = false; STUDYV = null; render(); window.scrollTo(0, 0);
+}
 function histHTML(){
   const h = loadHist(); if (!h.length) return '';
   return `<h2 class="sec">Past attempts <span class="muted" style="font-weight:500;font-size:14px">· last ${HMAX} kept</span></h2>
@@ -399,7 +406,7 @@ function renderHome(){
         <div class="row">${status}${tip}${x.hist.length ? `<span class="muted" style="font-size:13px">Past: ${x.hist.map(h => h.pct + '%').join(' · ')}</span>` : ''}</div>
         <div class="progress" aria-hidden="true"><i style="width:${x.ans / x.sec.qs.length * 100}%"></i></div>
       </div>
-      <button class="btn ${x.sec.id === 'all' ? (partsDone ? 'primary' : '') : (x.done ? '' : 'primary')} secgo" data-id="${x.sec.id}">${cta}</button>
+      ${x.ans && !x.done ? '<div class="secbtns">' : ''}<button class="btn ${x.sec.id === 'all' ? (partsDone ? 'primary' : '') : (x.done ? '' : 'primary')} secgo" data-id="${x.sec.id}">${cta}</button>${x.ans && !x.done ? `<button class="btn ghost secreset" data-id="${x.sec.id}">↺ Start over</button></div>` : ''}
     </div>`; }).join('')}
     ${STUDY.topics.length ? `<div class="card sec study">
       <div class="secnum">📚</div>
@@ -411,6 +418,7 @@ function renderHome(){
       <button class="btn primary" id="openStudy">Open guide</button>
     </div>` : ''}</div>`;
   const os = $('#openStudy'); if (os) os.onclick = () => { STUDYV = 'index'; render(); window.scrollTo(0, 0); };
+  app.querySelectorAll('.secreset').forEach(b => b.onclick = () => startOver(b.dataset.id));
   app.querySelectorAll('.secgo').forEach(b => b.onclick = () => {
     useSection(b.dataset.id); HOME = false;
     S.view = S.finished ? 'results' : (Object.keys(S.answers).length ? 'exam' : 'start');
@@ -565,7 +573,7 @@ function renderStart(){
     $('#resume').onclick=()=>{S.view='exam';save();render();};
     const jump=()=>{ const i=idxOfNum($('#jump').value); if(i<0) return toast('That number isn\'t in this section ('+numHint()+').'); S.view='exam'; render(); go(i); };
     $('#jumpGo').onclick=jump; $('#jump').onkeydown=e=>{ if(e.key==='Enter') jump(); };
-    $('#restart').onclick=async()=>{ if(await confirmBox('Start over?','This erases all of your recorded answers.','Start over')){ S=blank(); save(); render(); } };
+    $('#restart').onclick=()=>startOver(SEC.id);
   } else {
     $('#go').onclick=()=>{
       const name=$('#name').value.trim(), sh=$('#shuffle').checked, from=$('#from').value.trim();
