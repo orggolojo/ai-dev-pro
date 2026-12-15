@@ -172,8 +172,12 @@ mark.kw{background:var(--warn-soft);color:inherit;border-bottom:2px solid var(--
 .secbody{flex:1;min-width:0}
 .secbody h2{margin:0;font-size:20px;letter-spacing:-.01em}
 .secgo{flex:none}
-.secbtns{display:flex;flex-direction:column;gap:8px;flex:none}
-@media (max-width:560px){ .card.sec{flex-wrap:wrap} .secgo,.secbtns,.secbtns .btn{width:100%;justify-content:center} }
+.secbtns{display:flex;flex-direction:column;gap:8px;flex:none;width:170px}
+.secbtns .btn{justify-content:center}
+.secjump{display:flex;gap:6px}
+.secjump input[type=text]{padding:8px 10px;min-width:0;font-size:14px}
+.secjump .btn{padding:8px 12px}
+@media (max-width:560px){ .card.sec{flex-wrap:wrap} .secgo,.secbtns{width:100%;justify-content:center} .secjump input[type=text]{max-width:none} }
 .refs a{font-size:14px;text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:99px;background:var(--card)}
 .refs a:hover{border-color:var(--accent)}
 
@@ -307,6 +311,14 @@ async function retake(){
   if (!(await confirmBox(`Retake ${SEC.title}?`, `Your current result is kept under “Past attempts” (the last ${HMAX} are kept), then ${SEC.title} starts fresh. Other sections are not affected.`, 'Retake'))) return;
   archiveAttempt(); const name = S.name; S = blank(); S.name = name; save(); render(); window.scrollTo(0, 0);
 }
+// Home card "Go to #": open a section straight at question #n (starts it if new). Answers before it stay unanswered.
+function jumpSec(id, v){
+  const sec = SECTIONS.find(x => x.id === id), n = parseInt(String(v).replace(/[^0-9]/g, ''), 10);
+  if (!sec.qs.some(q => q.n === n)) return toast(`Type a number from ${rangeOf(sec.qs).replace(/Q/g, '#')} for ${sec.title}.`);
+  useSection(id); HOME = false; STUDYV = null;
+  if (!S.started) S.started = Date.now();
+  S.view = 'exam'; render(); go(S.order.indexOf(n));
+}
 // Clear an unfinished section's answers and go to its start screen (Start at # / shuffle). Past attempts stay.
 async function startOver(id){
   const sec = SECTIONS.find(x => x.id === id), n = Object.keys(peek(sec).answers).length;
@@ -406,7 +418,8 @@ function renderHome(){
         <div class="row">${status}${tip}${x.hist.length ? `<span class="muted" style="font-size:13px">Past: ${x.hist.map(h => h.pct + '%').join(' · ')}</span>` : ''}</div>
         <div class="progress" aria-hidden="true"><i style="width:${x.ans / x.sec.qs.length * 100}%"></i></div>
       </div>
-      ${x.ans && !x.done ? '<div class="secbtns">' : ''}<button class="btn ${x.sec.id === 'all' ? (partsDone ? 'primary' : '') : (x.done ? '' : 'primary')} secgo" data-id="${x.sec.id}">${cta}</button>${x.ans && !x.done ? `<button class="btn ghost secreset" data-id="${x.sec.id}">↺ Start over</button></div>` : ''}
+      <div class="secbtns"><button class="btn ${x.sec.id === 'all' ? (partsDone ? 'primary' : '') : (x.done ? '' : 'primary')} secgo" data-id="${x.sec.id}">${cta}</button>${x.ans && !x.done ? `<button class="btn ghost secreset" data-id="${x.sec.id}">↺ Start over</button>` : ''}
+        <div class="secjump"><input type="text" inputmode="numeric" class="secjin" data-id="${x.sec.id}" placeholder="Go to ${rangeOf(x.sec.qs).replace('Q', '#').replace('Q', '')}" aria-label="Go to question number in ${x.sec.title} (${rangeOf(x.sec.qs)})"><button class="btn secjgo" data-id="${x.sec.id}">Go</button></div></div>
     </div>`; }).join('')}
     ${STUDY.topics.length ? `<div class="card sec study">
       <div class="secnum">📚</div>
@@ -419,6 +432,8 @@ function renderHome(){
     </div>` : ''}</div>`;
   const os = $('#openStudy'); if (os) os.onclick = () => { STUDYV = 'index'; render(); window.scrollTo(0, 0); };
   app.querySelectorAll('.secreset').forEach(b => b.onclick = () => startOver(b.dataset.id));
+  app.querySelectorAll('.secjgo').forEach(b => b.onclick = () => jumpSec(b.dataset.id, b.previousElementSibling.value));
+  app.querySelectorAll('.secjin').forEach(inp => inp.onkeydown = e => { if (e.key === 'Enter') jumpSec(inp.dataset.id, inp.value); });
   app.querySelectorAll('.secgo').forEach(b => b.onclick = () => {
     useSection(b.dataset.id); HOME = false;
     S.view = S.finished ? 'results' : (Object.keys(S.answers).length ? 'exam' : 'start');
