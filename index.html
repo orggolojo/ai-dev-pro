@@ -242,14 +242,17 @@ dialog h3{margin:0 0 8px}
 window.startApp = () => {
 const ALL = window.EXAM.questions, REFS = window.EXAM.refs, DIAG = window.DIAGRAMS || {};
 const BY_N = Object.fromEntries(ALL.map(q => [q.n, q]));
-/* Sections: Part 1 = first half, Part 2 = second half, Final = everything. Each keeps its own progress.
-   The Final exam keeps the original storage key so earlier progress on the full exam is preserved. */
-const SORTED = [...ALL].sort((a, b) => a.n - b.n), HALF = Math.ceil(SORTED.length / 2);
+/* Sections: Parts of PART_SIZE questions in number order (Part 1 = Q1–68, Part 2 = Q69–136, Part 3 = Q137+),
+   then the Final with everything. Each keeps its own progress. Fixed-size parts mean new questions only ever grow
+   the last part (or start a new one), so earlier parts never shift. The Final keeps the original storage key. */
+const SORTED = [...ALL].sort((a, b) => a.n - b.n), PART_SIZE = 68;
 const rangeOf = list => !list.length ? '' : (list[list.length-1].n - list[0].n + 1 === list.length ? `Q${list[0].n}–Q${list[list.length - 1].n}` : 'topic set');
-const SECTIONS = [
-  { id: 'p1',  title: 'Part 1',     key: 'aidevpro-exam-v1-p1', qs: SORTED.slice(0, HALF), blurb: 'The first half of the questions.' },
-  { id: 'p2',  title: 'Part 2',     key: 'aidevpro-exam-v1-p2', qs: SORTED.slice(HALF),    blurb: 'The second half of the questions.' },
-  { id: 'all', title: 'Final exam', key: 'aidevpro-exam-v1',    qs: SORTED,                blurb: 'Every question. Best taken after Part 1 and Part 2.' }
+const PARTS = Array.from({ length: Math.ceil(SORTED.length / PART_SIZE) }, (_, i) => ({ id: 'p' + (i + 1), title: 'Part ' + (i + 1),
+  key: 'aidevpro-exam-v1-p' + (i + 1), qs: SORTED.slice(i * PART_SIZE, (i + 1) * PART_SIZE),
+  blurb: i === 0 ? 'The first set of questions.' : 'The next set of questions.' }));
+const PARTS_TXT = PARTS.length === 1 ? 'Part 1' : PARTS.length === 2 ? 'Part 1 and Part 2' : `Parts 1–${PARTS.length}`;
+const SECTIONS = [...PARTS,
+  { id: 'all', title: 'Final exam', key: 'aidevpro-exam-v1', qs: SORTED, blurb: `Every question. Best taken after ${PARTS_TXT}.` }
 ];
 /* Topic practice sections, generated from the study guide (hidden from the home cards). */
 const STUDY = window.STUDY || { topics: [] }, LEARN = window.LEARN || {}, LEARN_GENERAL = window.LEARN_GENERAL || [];
@@ -282,12 +285,24 @@ function load(){
       // Keep saved answers when questions are added/removed: drop unknown numbers, append new ones.
       const known = new Set(Q.map(q => q.n));
       s.order = s.order.filter(n => known.has(n));
+      const oldTotal = s.order.length, snap = JSON.stringify(s);
       const have = new Set(s.order);
       let added = 0;
       Q.forEach(q => { if (!have.has(q.n)) { s.order.push(q.n); added++; } });
       s.answers = s.answers || {};
       Object.keys(s.answers).forEach(n => { if (!known.has(+n)) delete s.answers[n]; });
-      if (added && s.finished) { s.finished = null; if (s.view === 'results') s.view = 'start'; } // new questions reopen a finished exam
+      if (added && s.finished) { // new questions reopen a finished exam; its score is kept under Past attempts first
+        try {
+          const hk = KEY + '-history', h = JSON.parse(localStorage.getItem(hk) || '[]');
+          if (Array.isArray(h) && !h.some(a => a.finished === s.finished)) {
+            const corr = Object.values(s.answers).filter(a => a.ok).length;
+            const mins = s.started ? Math.max(1, Math.round((s.finished - s.started) / 60000)) : null;
+            h.unshift({ ...JSON.parse(snap), view: 'results', pct: Math.round(corr / oldTotal * 100), corr, total: oldTotal, mins });
+            localStorage.setItem(hk, JSON.stringify(h.slice(0, 3))); // same limit as HMAX
+          }
+        } catch(e){}
+        s.finished = null; if (s.view === 'results') s.view = 'start';
+      }
       s.idx = Math.min(s.idx || 0, Q.length - 1);
       return s;
     }
@@ -386,7 +401,7 @@ function topActions(){
 function render(){
   if (VIEW && (HOME || STUDYV || S.view !== 'results')) { S = VIEW.cur; VIEW = null; }
   topActions();
-  $('.brand small').textContent = STUDYV ? `Study guide · ${STUDY.topics.length} topics · ${ALL.length} questions` : HOME ? `Practice exam · ${ALL.length} questions · 3 sections + study guide` : `${SEC.title} · ${SEC.topic ? '' : rangeOf(Q)+' · '}${Q.length} questions`;
+  $('.brand small').textContent = STUDYV ? `Study guide · ${STUDY.topics.length} topics · ${ALL.length} questions` : HOME ? `Practice exam · ${ALL.length} questions · ${PARTS.length + 1} sections + study guide` : `${SEC.title} · ${SEC.topic ? '' : rangeOf(Q)+' · '}${Q.length} questions`;
   if (STUDYV) return renderStudy();
   if (HOME) return renderHome();
   if (S.view==='exam') return renderExam();
@@ -398,18 +413,18 @@ function render(){
 function renderHome(){
   const st = SECTIONS.filter(sec => !sec.topic).map(sec => { const x = peek(sec), ans = Object.keys(x.answers).length, ok = Object.values(x.answers).filter(a => a.ok).length;
     return { sec, ans, ok, done: !!x.finished, pct: Math.round(ok / sec.qs.length * 100), live: ans ? Math.round(ok / ans * 100) : 0, hist: loadHist(sec.key + '-history') }; });
-  const partsDone = st[0].done && st[1].done;
+  const partsDone = st.filter(x => x.sec.id !== 'all').every(x => x.done);
   app.innerHTML = `
   <div class="card hero">
     <h1>Choose a section</h1>
-    <p class="muted" style="margin:0">Work through <strong>Part 1</strong> and <strong>Part 2</strong> first, then take the <strong>Final exam</strong> with all ${ALL.length} questions. Each section keeps its own answers, score and shareable result.</p>
+    <p class="muted" style="margin:0">Work through ${PARTS.map(p => `<strong>${p.title}</strong>`).join(PARTS.length > 2 ? ', ' : ' and ').replace(/, (?=[^,]*$)/, ' and ')} first, then take the <strong>Final exam</strong> with all ${ALL.length} questions. Each section keeps its own answers, score and shareable result.</p>
   </div>
   <div class="secs">${st.map((x, i) => {
     const status = x.done ? `<span class="pill ${x.pct >= PASS ? 'ok' : 'bad'}">Finished · ${x.pct}% ${x.pct >= PASS ? 'PASS' : 'NOT YET'}</span>`
       : x.ans ? `<span class="pill">In progress · ${x.ans}/${x.sec.qs.length} answered · ${x.live}% so far</span>`
       : `<span class="pill warn">Not started</span>`;
     const cta = x.done ? 'See result' : x.ans ? 'Resume' : 'Start';
-    const tip = x.sec.id === 'all' ? (partsDone ? '<span class="pill ok">✓ Parts 1 & 2 finished. Ready for the final.</span>' : '<span class="muted" style="font-size:13px">Tip: finish Part 1 and Part 2 first.</span>') : '';
+    const tip = x.sec.id === 'all' ? (partsDone ? `<span class="pill ok">✓ ${PARTS_TXT} finished. Ready for the final.</span>` : `<span class="muted" style="font-size:13px">Tip: finish ${PARTS_TXT} first.</span>`) : '';
     return `<div class="card sec ${x.sec.id === 'all' ? 'final' : ''}">
       <div class="secnum">${x.sec.id === 'all' ? '★' : i + 1}</div>
       <div class="secbody">
@@ -772,9 +787,11 @@ function backToReview(){
   const t = row || $('.review');
   if (t) { t.scrollIntoView({block:'center'}); if (row) { row.classList.add('hit'); setTimeout(()=>row.classList.remove('hit'),1600); } }
 }
+// A past attempt (VIEW) is scored on the questions it had, even if the section has grown since.
+const resultQs = () => VIEW ? S.order.map(n => BY_N[n]).filter(Boolean) : Q;
 function summary(){
-  const corr=correctCount(), pct=Math.round(corr/Q.length*100);
-  const topics=TOPICS.map(([t])=>{const qs=Q.filter(q=>topicOf(q)===t);return {t,total:qs.length,ok:qs.filter(q=>S.answers[q.n]?.ok).length};}).filter(x=>x.total);
+  const QS=resultQs(), corr=correctCount(), pct=Math.round(corr/QS.length*100);
+  const topics=TOPICS.map(([t])=>{const qs=QS.filter(q=>topicOf(q)===t);return {t,total:qs.length,ok:qs.filter(q=>S.answers[q.n]?.ok).length};}).filter(x=>x.total);
   const mins=S.started&&S.finished?Math.max(1,Math.round((S.finished-S.started)/60000)):null;
   return {corr,pct,pass:pct>=PASS,topics,mins,answered:answeredCount()};
 }
@@ -792,12 +809,12 @@ function renderResults(){
         <circle cx="65" cy="65" r="${R}" fill="none" stroke="var(--line)" stroke-width="12"/>
         <circle cx="65" cy="65" r="${R}" fill="none" stroke="${s.pass?'var(--ok)':'var(--bad)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${off}" transform="rotate(-90 65 65)"/>
         <text x="65" y="62" text-anchor="middle" font-size="28" font-weight="700" fill="currentColor">${s.pct}%</text>
-        <text x="65" y="84" text-anchor="middle" font-size="12" fill="var(--muted)">${s.corr} / ${Q.length}</text>
+        <text x="65" y="84" text-anchor="middle" font-size="12" fill="var(--muted)">${s.corr} / ${resultQs().length}</text>
       </svg>
       <div>
         <span class="pill">${SEC.title} · ${rangeOf(Q)}</span> <span class="pill ${s.pass?'ok':'bad'}">${s.pass?'PASS':'NOT YET'} · pass mark ${PASS}%</span>
-        <h2 style="margin-top:8px">${S.name?esc(S.name)+', y':'Y'}ou scored ${s.corr} out of ${Q.length}</h2>
-        <p class="muted" style="margin:4px 0 0">${s.answered} answered · ${Q.length-s.answered} skipped${Object.values(S.answers).some(x=>x.rev)?` · ${Object.values(S.answers).filter(x=>x.rev).length} with answer shown first`:''}${s.mins?` · ${s.mins} min`:''} · ${new Date(S.finished||Date.now()).toLocaleDateString()}</p>
+        <h2 style="margin-top:8px">${S.name?esc(S.name)+', y':'Y'}ou scored ${s.corr} out of ${resultQs().length}</h2>
+        <p class="muted" style="margin:4px 0 0">${s.answered} answered · ${resultQs().length-s.answered} skipped${Object.values(S.answers).some(x=>x.rev)?` · ${Object.values(S.answers).filter(x=>x.rev).length} with answer shown first`:''}${s.mins?` · ${s.mins} min`:''} · ${new Date(S.finished||Date.now()).toLocaleDateString()}</p>
       </div>
     </div>
     <h2 class="sec">By topic</h2>
@@ -819,7 +836,7 @@ function renderResults(){
     </div>
     <div class="review">${list.length?list.map(q=>{const a=S.answers[q.n];return `<button class="ritem" data-n="${q.n}"><span class="pill ${a?(a.ok?'ok':'bad'):'warn'}">#${q.n}</span><span class="q">${esc(q.q.split('\n')[0])}</span><span class="a">${a?`You: ${a.sel}`:'Skipped'} · Ans: <b>${q.ans}</b></span></button>`}).join(''):'<p class="muted">Nothing here.</p>'}</div>
     <div class="row noprint" style="margin-top:18px">
-      ${VIEW ? '' : SEC.id==='p1'?'<button class="btn primary" id="nextSec" data-id="p2">Next: Part 2 →</button>':SEC.id==='p2'?'<button class="btn primary" id="nextSec" data-id="all">Next: Final exam →</button>':''}
+      ${VIEW || SEC.id==='all' || SEC.topic ? '' : (()=>{ const nx = PARTS[PARTS.findIndex(p=>p.id===SEC.id)+1]; return `<button class="btn primary" id="nextSec" data-id="${nx?nx.id:'all'}">Next: ${nx?nx.title:'Final exam'} →</button>`; })()}
       ${VIEW ? '<button class="btn primary" id="endView2">← Back to latest result</button>' : `<button class="btn" id="again">🔁 Retake ${SEC.title}</button>`}
       ${SEC.topic ? '<button class="btn" id="toTopic">📚 Back to topic</button>' : ''}
       <button class="btn ghost" id="toHome">← All sections</button>
